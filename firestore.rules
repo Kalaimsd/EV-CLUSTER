@@ -1,0 +1,190 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - email: string (required)
+    //   - role: string (required, 'admin' | 'operator' | 'viewer')
+    //
+    // Collection: vehicles
+    // Document ID: {vehicleId}
+    // Fields:
+    //   - name: string (required)
+    //   - online: boolean (required)
+    //   - ignition: boolean (required)
+    //   - running: boolean (required)
+    //   - batteryVoltage: number (required)
+    //   - brakePressed: boolean (required)
+    //   - sideStandDown: boolean (required)
+    //   - lastUpdated: string (required, ISO 8601)
+    //   - lastCommandResult: string (optional)
+    //
+    // Collection: vehicles/{vehicleId}/commands
+    // Document ID: {commandId}
+    // Fields:
+    //   - type: string (required, 'START' | 'STOP')
+    //   - status: string (required, 'QUEUED' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXECUTED' | 'FAILED')
+    //   - requestedBy: string (required)
+    //   - requestedAt: string (required, ISO 8601)
+    //   - updatedAt: string (required, ISO 8601)
+    //   - reason: string (optional)
+    //
+    // Collection: vehicles/{vehicleId}/logs
+    // Document ID: {logId}
+    // Fields:
+    //   - type: string (required, 'INFO' | 'WARNING' | 'ERROR' | 'COMMAND')
+    //   - message: string (required)
+    //   - timestamp: string (required, ISO 8601)
+    //   - userId: string (optional)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function getUserRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)) 
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role 
+        : null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email == "tnrkalai@gmail.com" && request.auth.token.email_verified == true) ||
+        getUserRole() == 'admin'
+      );
+    }
+
+    function isOperator() {
+      return isAuthenticated() && (getUserRole() == 'operator' || isAdmin());
+    }
+
+    function hasOnlyAllowedFields(allowedFields) {
+      return request.resource.data.keys().hasOnly(allowedFields);
+    }
+
+    function hasRequiredFields(requiredFields) {
+      return request.resource.data.keys().hasAll(requiredFields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser() {
+      return hasOnlyAllowedFields(['email', 'role']) &&
+             hasRequiredFields(['email', 'role']) &&
+             isValidEmail(request.resource.data.email) &&
+             request.resource.data.role in ['admin', 'operator', 'viewer'];
+    }
+
+    function isValidVehicle() {
+      return hasOnlyAllowedFields(['name', 'online', 'ignition', 'running', 'batteryVoltage', 'brakePressed', 'sideStandDown', 'lastUpdated', 'lastCommandResult', 'soc', 'batteryCurrent', 'batteryTemp', 'cellVoltages', 'speed', 'motorTemp', 'indicators', 'faults', 'scooterStatus', 'chargeState', 'throttle', 'rideMode', 'lockState', 'cloudSyncStatus', 'twinStateSource']) &&
+             hasRequiredFields(['name', 'online', 'ignition', 'running', 'batteryVoltage', 'brakePressed', 'sideStandDown', 'lastUpdated']) &&
+             request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() < 100 &&
+             request.resource.data.online is bool &&
+             request.resource.data.ignition is bool &&
+             request.resource.data.running is bool &&
+             request.resource.data.batteryVoltage is number && request.resource.data.batteryVoltage >= 0 &&
+             request.resource.data.brakePressed is bool &&
+             request.resource.data.sideStandDown is bool &&
+             isValidDateString(request.resource.data.lastUpdated) &&
+             (!('lastCommandResult' in request.resource.data) || (request.resource.data.lastCommandResult is string && request.resource.data.lastCommandResult.size() < 200)) &&
+             (!('soc' in request.resource.data) || (request.resource.data.soc is number && request.resource.data.soc >= 0 && request.resource.data.soc <= 100)) &&
+             (!('batteryCurrent' in request.resource.data) || request.resource.data.batteryCurrent is number) &&
+             (!('batteryTemp' in request.resource.data) || request.resource.data.batteryTemp is number) &&
+             (!('cellVoltages' in request.resource.data) || request.resource.data.cellVoltages is list) &&
+             (!('speed' in request.resource.data) || (request.resource.data.speed is number && request.resource.data.speed >= 0)) &&
+             (!('motorTemp' in request.resource.data) || request.resource.data.motorTemp is number) &&
+             (!('indicators' in request.resource.data) || request.resource.data.indicators is map) &&
+             (!('faults' in request.resource.data) || request.resource.data.faults is list) &&
+             (!('scooterStatus' in request.resource.data) || request.resource.data.scooterStatus is string) &&
+             (!('chargeState' in request.resource.data) || request.resource.data.chargeState is string) &&
+             (!('throttle' in request.resource.data) || request.resource.data.throttle is number) &&
+             (!('rideMode' in request.resource.data) || request.resource.data.rideMode is string) &&
+             (!('lockState' in request.resource.data) || request.resource.data.lockState is string) &&
+             (!('cloudSyncStatus' in request.resource.data) || request.resource.data.cloudSyncStatus is string) &&
+             (!('twinStateSource' in request.resource.data) || request.resource.data.twinStateSource is string);
+    }
+
+    function isValidCommand() {
+      return hasOnlyAllowedFields(['type', 'status', 'requestedBy', 'requestedAt', 'updatedAt', 'reason']) &&
+             hasRequiredFields(['type', 'status', 'requestedBy', 'requestedAt', 'updatedAt']) &&
+             request.resource.data.type in ['START', 'STOP'] &&
+             request.resource.data.status in ['QUEUED', 'SENT', 'ACCEPTED', 'REJECTED', 'EXECUTED', 'FAILED'] &&
+             request.resource.data.requestedBy is string && request.resource.data.requestedBy.size() > 0 && request.resource.data.requestedBy.size() < 100 &&
+             isValidDateString(request.resource.data.requestedAt) &&
+             isValidDateString(request.resource.data.updatedAt) &&
+             (!('reason' in request.resource.data) || (request.resource.data.reason is string && request.resource.data.reason.size() < 500));
+    }
+
+    function isValidLog() {
+      return hasOnlyAllowedFields(['type', 'message', 'timestamp', 'userId']) &&
+             hasRequiredFields(['type', 'message', 'timestamp']) &&
+             request.resource.data.type in ['INFO', 'WARNING', 'ERROR', 'COMMAND'] &&
+             request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() < 1000 &&
+             isValidDateString(request.resource.data.timestamp) &&
+             (!('userId' in request.resource.data) || (request.resource.data.userId is string && request.resource.data.userId.size() < 100));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidUser() && (isAdmin() || (isOwner(userId) && request.resource.data.role == 'viewer'));
+      allow update: if isAuthenticated() && isValidUser() && (isAdmin() || (isOwner(userId) && request.resource.data.role == resource.data.role));
+      allow delete: if isAdmin();
+    }
+
+    match /vehicles/{vehicleId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() && isValidVehicle();
+      // For prototype, allow any authenticated user to update vehicle state to simulate ESP32
+      allow update: if isAuthenticated() && isValidVehicle();
+      allow delete: if isAdmin();
+
+      match /commands/{commandId} {
+        allow read: if isAuthenticated();
+        // Operators can create commands (must start as QUEUED)
+        allow create: if isOperator() && isValidCommand() && request.resource.data.status == 'QUEUED' && request.resource.data.requestedBy == request.auth.uid;
+        // ESP32 (simulated by any authenticated user for prototype) can update command status
+        allow update: if isAuthenticated() && isValidCommand();
+        allow delete: if isAdmin();
+      }
+
+      match /logs/{logId} {
+        allow read: if isAuthenticated();
+        // ESP32 or Operators can create logs
+        allow create: if isAuthenticated() && isValidLog();
+        allow update: if false; // Logs are immutable
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}
